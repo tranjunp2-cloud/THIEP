@@ -58,6 +58,16 @@ Node 20.9+ (đã thử với Node 24). Next.js 16 (App Router, Cache Components)
    - `SUPABASE_SERVICE_ROLE_KEY` — khoá chỉ dùng phía server, **không** đặt tiền tố `NEXT_PUBLIC_`, không commit.
    - (tuỳ chọn) `NEXT_PUBLIC_SITE_URL` — tên miền chính thức, dùng cho đường dẫn ảnh xem trước.
 
+3. Chạy thêm `supabase/migrations/002_accounts.sql` (tài khoản) và `supabase/migrations/003_keepalive.sql` (giữ dự án hoạt động).
+
+#### Giữ dự án gói miễn phí không bị tạm dừng
+
+Supabase tạm dừng dự án miễn phí sau khoảng 1 tuần không có hoạt động. Workflow
+`.github/workflows/supabase-keepalive.yml` gọi hàm `keepalive()` 3 ngày một lần. Cần 2 secret của repo
+(Settings → Secrets and variables → Actions): `SUPABASE_URL` và `SUPABASE_ANON_KEY` (khoá anon, **không** dùng khoá service role).
+Lịch chạy chỉ có hiệu lực khi workflow nằm trên nhánh `main`. Chạy thử: Actions → Supabase keepalive → Run workflow.
+Khi có khách thật nên lên gói Pro thay vì dựa vào cách này.
+
 API kiểm tra nguồn gửi, giới hạn kích thước, kiểm tra dữ liệu bằng zod, có bẫy chống bot và chống gửi trùng bằng UUID.
 `GET /api/rsvp` và `GET /api/weddings` chỉ báo đã cấu hình hay chưa; dữ liệu khách chỉ trả khi có token quản lý.
 
@@ -104,3 +114,15 @@ Framework Preset: **Next.js**, để mặc định Build/Output/Install command.
   `src/components/site/SiteMusic.tsx`.
 - Tranh màu nước trong `public/thiep/images` lấy từ bản thiệp trước của repo (được tạo theo một video tham khảo);
   nên thay bằng bộ tranh tự thiết kế trước khi thương mại hóa.
+
+## Thumbnail mẫu thiệp
+
+Ảnh thumbnail trong kho mẫu (`public/thiep/thumbs/<mã mẫu>.jpg`) được chụp tự động từ bản demo của từng mẫu:
+
+```bash
+npm run dev                                  # chạy site
+BASE_URL=http://localhost:3000 npm run thumbs # chụp lại tất cả mẫu đã sẵn sàng
+npm run thumbs -- lua-do-do                   # hoặc chỉ vài mẫu
+```
+
+Cần Google Chrome (đặt biến `CHROME` nếu Chrome nằm ở chỗ khác). Chạy lại mỗi khi đổi giao diện bìa, màu hoặc ảnh demo của một mẫu.
