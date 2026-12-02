@@ -6,10 +6,9 @@ import type { Person, Photo, Wedding } from "@/lib/wedding/types";
 import { Ornament, useSkin } from "./skins";
 import { Crescent, HyGlyph, StarField, StarSeal } from "./skins/motifs";
 
-/** Ảnh có bản nhỏ 640px nếu là ảnh tĩnh của site (…/anh-01.jpg → …/anh-01-640.jpg). */
+/** Bản nhỏ 640px: ảnh tải lên có trường `small`; ảnh tĩnh của site theo quy ước …/01.jpg → …/01-640.jpg. */
 function Img({ photo, className = "", sizes = "100vw", eager = false }: { photo: Photo; className?: string; sizes?: string; eager?: boolean }) {
-  const local = photo.src.startsWith("/thiep/demo/");
-  const small = local ? photo.src.replace(/\.jpg$/, "-640.jpg") : undefined;
+  const small = photo.small ?? (photo.src.startsWith("/thiep/demo/") ? photo.src.replace(/\.jpg$/, "-640.jpg") : undefined);
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
@@ -449,7 +448,7 @@ function Coverflow({ photos, onOpen, paused = false }: { photos: Photo[]; onOpen
             onClick={() => (i === active ? onOpen(i) : go(i))}
             aria-label={`Ảnh ${i + 1} / ${photos.length}${p.alt ? `: ${p.alt}` : ""}`}
           >
-            <Img photo={p} sizes="(max-width: 640px) 70vw, 360px" eager />
+            <Img photo={p} sizes="(max-width: 640px) 70vw, 360px" eager={i < 3} />
           </button>
         ))}
       </div>

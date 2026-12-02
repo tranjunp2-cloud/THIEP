@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import type { WeddingInput } from "@/lib/wedding/schema";
 import type { Photo } from "@/lib/wedding/types";
+import { useAuth } from "../auth/AuthProvider";
 
 type Photos = WeddingInput["photos"];
 type Slot = "cover" | "groom" | "bride";
@@ -13,34 +14,57 @@ const isDemo = (p?: Photo) => Boolean(p?.src.startsWith("/thiep/demo/"));
 
 /* ---------------- Nén ảnh ở trình duyệt ---------------- */
 
-async function compress(file: File): Promise<{ blob: Blob; width: number; height: number }> {
-  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-  const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
-  const width = Math.round(bitmap.width * scale);
-  const height = Math.round(bitmap.height * scale);
+const SMALL_EDGE = 640; // bản nhỏ cho khung album / điện thoại
+
+function toJpeg(bitmap: ImageBitmap, maxEdge: number) {
+  const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close();
-  for (const q of [0.84, 0.74, 0.62]) {
-    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", q));
-    if (blob && (blob.size < 1_400_000 || q === 0.62)) return { blob, width, height };
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+const blobOf = (canvas: HTMLCanvasElement, q: number) => new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", q));
+
+async function compress(file: File): Promise<{ blob: Blob; small: Blob | null; width: number; height: number }> {
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  } catch {
+    throw new Error(`Trình duyệt chưa đọc được "${file.name}". Hãy chọn ảnh JPG hoặc PNG (ảnh HEIC của iPhone: chọn "Tương thích nhất" khi xuất ảnh).`);
+  }
+  try {
+    const canvas = toJpeg(bitmap, MAX_EDGE);
+    const small = Math.max(canvas.width, canvas.height) > SMALL_EDGE ? await blobOf(toJpeg(bitmap, SMALL_EDGE), 0.8) : null;
+    for (const q of [0.84, 0.74, 0.62]) {
+      const blob = await blobOf(canvas, q);
+      if (blob && (blob.size < 1_400_000 || q === 0.62)) return { blob, small, width: canvas.width, height: canvas.height };
+    }
+  } finally {
+    bitmap.close();
   }
   throw new Error("Không xử lý được ảnh này.");
 }
 
+class LoginRequired extends Error {}
+
 async function upload(file: File, edit: { slug: string; token: string } | null): Promise<Photo> {
-  if (!/^image\//.test(file.type)) throw new Error(`"${file.name}" không phải ảnh.`);
-  const { blob, width, height } = await compress(file);
+  // Một số máy Android để trống file.type với ảnh HEIC — để bước giải mã ảnh tự báo lỗi.
+  if (file.type && !/^image\//.test(file.type)) throw new Error(`"${file.name}" không phải ảnh.`);
+  const { blob, small, width, height } = await compress(file);
+  const form = new FormData();
+  form.append("anh", blob, "anh.jpg");
+  if (small) form.append("nho", small, "nho.jpg");
   const r = await fetch("/api/anh", {
     method: "POST",
-    headers: { "Content-Type": "image/jpeg", ...(edit ? { "X-Wedding": edit.slug, Authorization: `Bearer ${edit.token}` } : {}) },
-    body: blob,
+    headers: edit ? { "X-Wedding": edit.slug, Authorization: `Bearer ${edit.token}` } : {},
+    body: form,
   });
   const d = await r.json().catch(() => ({}));
+  if (r.status === 401 && d?.login) throw new LoginRequired(d.error);
   if (!r.ok) throw new Error(d?.error ?? "Chưa tải được ảnh lên.");
-  return { src: d.src, width, height };
+  return { src: d.src, ...(d.small ? { small: d.small } : {}), width, height };
 }
 
 /* ---------------- Khung chỉnh điểm lấy nét & độ phóng ---------------- */
@@ -114,10 +138,15 @@ export function PhotoStep({
   const [selected, setSelected] = useState<Slot | number | null>("cover");
   const pickRef = useRef<HTMLInputElement>(null);
   const target = useRef<Slot | "album">("album");
+  const auth = useAuth();
+  // Ảnh lưu lên máy chủ nên cần biết là ai (hoặc có link quản lý của thiệp đang sửa). Bản nháp vẫn được giữ khi đăng nhập.
+  const needLogin = auth.enabled && !auth.loading && !auth.user && !edit;
+  const login = () => auth.openAuth("login", "/tao-thiep");
 
   const hasDemo = [photos.cover, photos.groom, photos.bride, ...photos.album].some(isDemo);
 
   function pick(slot: Slot | "album") {
+    if (needLogin) return login();
     target.current = slot;
     if (pickRef.current) {
       pickRef.current.multiple = slot === "album";
@@ -146,6 +175,7 @@ export function PhotoStep({
         if (slot !== "album") setSelected(slot);
       }
     } catch (e) {
+      if (e instanceof LoginRequired) login();
       setError(e instanceof Error ? e.message : "Chưa tải được ảnh lên.");
     } finally {
       setBusy(null);
@@ -174,6 +204,15 @@ export function PhotoStep({
         Ảnh được nén tự động để thiệp mở nhanh. Chọn ảnh rồi chạm vào ảnh để chỉnh phần được giữ lại trong khung — bản xem trước bên cạnh cập
         nhật ngay.
       </p>
+
+      {needLogin && (
+        <div className="sample-banner">
+          <span>Đăng nhập để tải ảnh cưới lên — thông tin bạn đã nhập vẫn được giữ nguyên.</span>
+          <button type="button" className="btn btn-sm" onClick={login}>
+            Đăng nhập
+          </button>
+        </div>
+      )}
 
       {hasDemo && (
         <div className="sample-banner">
@@ -207,7 +246,7 @@ export function PhotoStep({
                 {p ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={p.src}
+                    src={p.small ?? p.src}
                     alt=""
                     style={{ objectPosition: p.focus, transform: p.zoom ? `scale(${p.zoom})` : undefined, transformOrigin: p.focus }}
                   />
@@ -253,7 +292,7 @@ export function PhotoStep({
             <li key={p.src + i} className={selected === i ? "is-selected" : ""}>
               <button type="button" className="pe-thumb" onClick={() => setSelected(i)} aria-label={`Chỉnh ảnh ${i + 1}`}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={p.src} alt="" style={{ objectPosition: p.focus }} />
+                <img src={p.small ?? p.src} alt="" style={{ objectPosition: p.focus }} />
                 <span className="pe-no">{i + 1}</span>
                 {isDemo(p) && <span className="pe-demo">Minh hoạ</span>}
               </button>

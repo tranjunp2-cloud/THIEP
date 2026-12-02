@@ -3,7 +3,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DEMO_SLUG, demoWedding } from "./wedding/demo";
-import { slugify, toWedding, weddingInputSchema, type WeddingInput } from "./wedding/schema";
+import { slugify, storedWeddingSchema, toWedding, type WeddingInput } from "./wedding/schema";
 import type { Wedding } from "./wedding/types";
 
 /**
@@ -128,7 +128,7 @@ export async function getWedding(slug: string): Promise<Wedding | null> {
   if (!/^[a-z0-9-]{3,80}$/.test(slug)) return null;
   const row = await getStored(slug);
   if (!row) return null;
-  const parsed = weddingInputSchema.safeParse(row.data);
+  const parsed = storedWeddingSchema.safeParse(row.data);
   return parsed.success ? toWedding(row.slug, parsed.data) : null;
 }
 

@@ -50,7 +50,7 @@ export type Guest = {
  * `focus`: điểm giữ lại khi cắt ảnh vào khung (object-position), ví dụ "30% 40%".
  * `zoom`: phóng to quanh `focus` khi đặt vào khung chân dung (1 = giữ nguyên).
  */
-export type Photo = { src: string; width: number; height: number; alt?: string; focus?: string; zoom?: number };
+export type Photo = { src: string; small?: string; width: number; height: number; alt?: string; focus?: string; zoom?: number };
 
 export type Wedding = {
   slug: string;

@@ -19,8 +19,8 @@ const SIDES = ["Nhà trai", "Nhà gái"] as const;
  * Chỉ nhận ảnh từ nguồn của SayIDo: ảnh demo (/thiep/demo), ảnh tải lên lúc dev (/api/anh)
  * hoặc bucket ảnh trên Supabase Storage — không cho trỏ ảnh tới website bất kỳ.
  */
-const SUPABASE_PHOTOS = process.env.NEXT_PUBLIC_SUPABASE_URL
-  ? `${process.env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/$/, "")}/storage/v1/object/public/wedding-photos/`
+export const SUPABASE_PHOTOS = process.env.NEXT_PUBLIC_SUPABASE_URL
+  ? `${process.env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/+$/, "")}/storage/v1/object/public/wedding-photos/`
   : null;
 export function isAllowedPhotoSrc(src: string) {
   if (/^\/thiep\/demo\/[a-z0-9/-]+\.jpg$/.test(src)) return true;
@@ -30,8 +30,11 @@ export function isAllowedPhotoSrc(src: string) {
 
 const person = z.object({ name: required(80), short: required(40), title: text(30).optional() });
 
+const photoSrc = z.string().trim().max(600).refine(isAllowedPhotoSrc, "Ảnh không hợp lệ");
 const photo = z.object({
-  src: z.string().trim().max(600).refine(isAllowedPhotoSrc, "Ảnh không hợp lệ"),
+  src: photoSrc,
+  /** Bản nhỏ (~640px) cho khung album / điện thoại. Ảnh tải lên trước khi có bản nhỏ không có trường này. */
+  small: photoSrc.optional(),
   width: z.number().int().min(1).max(10000),
   height: z.number().int().min(1).max(10000),
   alt: text(160).optional(),
@@ -41,6 +44,18 @@ const photo = z.object({
     .optional(),
   zoom: z.number().min(1).max(3).optional(),
 });
+
+function photosOf<P extends z.ZodType>(p: P) {
+  return z
+    .object({
+      cover: p.optional(),
+      groom: p.optional(),
+      bride: p.optional(),
+      album: z.array(p).max(24),
+      credit: text(300).optional(),
+    })
+    .default({ album: [] });
+}
 
 export const weddingInputSchema = z.object({
   /** Mẫu thiệp. Thiệp tạo trước khi có kho mẫu không có trường này → mẫu mặc định. */
@@ -94,18 +109,21 @@ export const weddingInputSchema = z.object({
     )
     .max(500),
   /** Thiệp tạo trước khi có phần ảnh không có trường này. */
-  photos: z
-    .object({
-      cover: photo.optional(),
-      groom: photo.optional(),
-      bride: photo.optional(),
-      album: z.array(photo).max(24),
-      credit: text(300).optional(),
-    })
-    .default({ album: [] }),
+  photos: photosOf(photo),
 });
 
 export type WeddingInput = z.infer<typeof weddingInputSchema>;
+
+/**
+ * Đọc thiệp đã lưu để hiển thị cho khách. Dữ liệu đã được kiểm tra lúc lưu, nên ở đây dễ tính hơn:
+ * mẫu bị đổi trạng thái / đổi mã (resolveTemplate tự về mẫu mặc định) hay cấu hình địa chỉ ảnh thay đổi
+ * không được làm thiệp đã gửi khách thành 404.
+ */
+const storedPhoto = photo.extend({ src: z.string().max(600), small: z.string().max(600).optional() });
+export const storedWeddingSchema = weddingInputSchema.extend({
+  template: z.string().default(DEFAULT_TEMPLATE).catch(DEFAULT_TEMPLATE),
+  photos: photosOf(storedPhoto),
+});
 
 /* ---------- Tiện ích ---------- */
 

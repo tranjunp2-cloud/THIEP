@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { storeMode } from "./store";
+import { SUPABASE_PHOTOS } from "./wedding/schema";
 
 /**
  * Lưu ảnh cưới người dùng tải lên.
@@ -13,6 +14,7 @@ import { storeMode } from "./store";
 
 export const PHOTO_BUCKET = "wedding-photos";
 export const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
+export const MAX_SMALL_BYTES = 512 * 1024;
 
 const TYPES = {
   "image/jpeg": "jpg",
@@ -57,32 +59,48 @@ function ensureBucket() {
     if (r.ok || r.status === 409) return;
     const text = await r.text().catch(() => "");
     if (/already exists|Duplicate/i.test(text)) return;
-    bucketReady = null;
     throw new Error(`Không tạo được bucket ảnh: ${r.status} ${text}`);
+  });
+  // Lỗi (kể cả lỗi mạng / timeout) không được giữ lại — lần tải sau thử tạo bucket lại.
+  bucketReady.catch(() => {
+    bucketReady = null;
   });
   return bucketReady;
 }
 
-/** Lưu ảnh, trả về đường dẫn công khai dùng trong dữ liệu thiệp. */
-export async function savePhoto(buf: Uint8Array, type: PhotoType, owner: string): Promise<string> {
-  const name = `${owner.replace(/[^a-z0-9]/gi, "").slice(0, 24).toLowerCase() || "khach"}-${Date.now().toString(36)}-${randomBytes(6).toString("hex")}.${TYPES[type]}`;
+export type PhotoFile = { buf: Uint8Array; type: PhotoType };
+
+/**
+ * Lưu ảnh (và bản nhỏ nếu có, tên `<ảnh>-640.<đuôi>`), trả về đường dẫn công khai dùng trong dữ liệu thiệp.
+ * Ở chế độ Supabase, đường dẫn được dựng từ cùng gốc URL mà schema dùng để kiểm tra ảnh hợp lệ.
+ */
+export async function savePhoto(main: PhotoFile, owner: string, small?: PhotoFile): Promise<{ src: string; small?: string }> {
+  const base = `${owner.replace(/[^a-z0-9]/gi, "").slice(0, 24).toLowerCase() || "khach"}-${Date.now().toString(36)}-${randomBytes(6).toString("hex")}`;
+  const files = [{ name: `${base}.${TYPES[main.type]}`, file: main }];
+  if (small) files.push({ name: `${base}-640.${TYPES[small.type]}`, file: small });
+
   const mode = storeMode();
+  let url: (name: string) => string;
   if (mode === "supabase") {
+    if (!SUPABASE_PHOTOS) throw new Error("Thiếu NEXT_PUBLIC_SUPABASE_URL để tạo đường dẫn ảnh.");
     await ensureBucket();
-    const r = await storage(`object/${PHOTO_BUCKET}/${name}`, {
-      method: "POST",
-      headers: { "Content-Type": type, "Cache-Control": "31536000", "x-upsert": "false" },
-      body: Buffer.from(buf),
-    });
-    if (!r.ok) throw new Error(`Tải ảnh lên Supabase thất bại: ${r.status} ${await r.text().catch(() => "")}`);
-    return `${new URL(`/storage/v1/object/public/${PHOTO_BUCKET}/${name}`, process.env.SUPABASE_URL!).href}`;
-  }
-  if (mode === "file") {
+    for (const { name, file } of files) {
+      const r = await storage(`object/${PHOTO_BUCKET}/${name}`, {
+        method: "POST",
+        headers: { "Content-Type": file.type, "Cache-Control": "31536000", "x-upsert": "false" },
+        body: Buffer.from(file.buf),
+      });
+      if (!r.ok) throw new Error(`Tải ảnh lên Supabase thất bại: ${r.status} ${await r.text().catch(() => "")}`);
+    }
+    url = (name) => `${SUPABASE_PHOTOS}${name}`;
+  } else if (mode === "file") {
     await mkdir(UPLOAD_DIR, { recursive: true });
-    await writeFile(join(UPLOAD_DIR, name), buf);
-    return `/api/anh/${name}`;
+    for (const { name, file } of files) await writeFile(join(UPLOAD_DIR, name), file.buf);
+    url = (name) => `/api/anh/${name}`;
+  } else {
+    throw new Error("Chưa cấu hình nơi lưu ảnh.");
   }
-  throw new Error("Chưa cấu hình nơi lưu ảnh.");
+  return { src: url(files[0].name), ...(files[1] ? { small: url(files[1].name) } : {}) };
 }
 
 /** Đọc ảnh đã lưu ở chế độ dev. */
